@@ -18,20 +18,9 @@ ShellRoot {
     readonly property var matchingScreens: Quickshell.screens
         .filter(screen => screen && (screen.name === root.primaryOutputName
             || screen.name === root.previewOutputName))
-    // Sway's snapshot stays consistent after renames and monitor moves;
-    // the I3 model's derived monitor/active pointers can retain old values.
-    readonly property var primaryWorkspaces: I3.workspaces.values
-        .map(workspace => workspace?.lastIpcObject ?? {})
-        .filter(workspace => workspace.num >= 1
-            && workspace.num <= root.maxWorkspaces
+    readonly property var primaryWorkspaces: workspaceState.workspaces
+        .filter(workspace => workspace.number <= root.maxWorkspaces
             && workspace.output === root.primaryOutputName)
-        .map(workspace => ({
-            id: workspace.id,
-            name: workspace.name,
-            number: workspace.num,
-            active: workspace.visible,
-            output: workspace.output
-        }))
         .sort((a, b) => a.number - b.number)
     readonly property int nextWorkspaceNumber: {
         // Fill gaps left by keyboard jumps or closed workspaces.
@@ -44,8 +33,7 @@ ShellRoot {
     readonly property var activePrimaryWorkspace: primaryWorkspaces
         .find(workspace => workspace.active) ?? null
     readonly property bool workspaceCreationAllowed: nextWorkspaceNumber <= maxWorkspaces
-        && activePrimaryWorkspace !== null
-        && workspaceOccupancy.hasWindows(activePrimaryWorkspace.id)
+        && (activePrimaryWorkspace?.hasWindows ?? false)
     property var barScreens: []
 
     function updateBarScreens() {
@@ -274,24 +262,17 @@ ShellRoot {
 
         MouseArea {
             id: mouseArea
+
+            property string pressedLabel
+
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: button.clicked()
-        }
-    }
-
-    component NumberedWorkspaceButton: WorkspaceButton {
-        required property int number
-        readonly property var workspace: root.primaryWorkspaces
-            .find(workspace => workspace.number === number)
-
-        label: String(number)
-        visible: workspace !== undefined
-        active: workspace?.active ?? false
-        onClicked: {
-            if (workspace)
-                I3.dispatch("workspace --no-auto-back-and-forth " + JSON.stringify(workspace.name));
+            onPressed: pressedLabel = button.label
+            onClicked: {
+                if (pressedLabel === button.label)
+                    button.clicked();
+            }
         }
     }
 
@@ -374,8 +355,8 @@ ShellRoot {
         id: mediaUsage
     }
 
-    WorkspaceOccupancy {
-        id: workspaceOccupancy
+    WorkspaceState {
+        id: workspaceState
     }
 
     Variants {
@@ -402,30 +383,45 @@ ShellRoot {
             implicitHeight: root.barHeight
             color: "#09090b" // zinc-950
 
-            Row {
+            Item {
                 id: workspaceButtons
 
+                readonly property var entries: {
+                    const workspaces = root.primaryWorkspaces;
+                    const numbered = workspaces.filter((workspace, index) =>
+                        index === 0 || workspace.number !== workspaces[index - 1].number);
+                    if (root.workspaceCreationAllowed)
+                        numbered.push(null);
+                    return numbered;
+                }
+
                 visible: bar.screen?.name === root.primaryOutputName
+                width: entries.length * root.barHeight
+                height: root.barHeight
                 anchors {
                     left: parent.left
                     top: parent.top
                 }
-                spacing: 0
 
-                NumberedWorkspaceButton { number: 1 }
-                NumberedWorkspaceButton { number: 2 }
-                NumberedWorkspaceButton { number: 3 }
-                NumberedWorkspaceButton { number: 4 }
-                NumberedWorkspaceButton { number: 5 }
-                NumberedWorkspaceButton { number: 6 }
-                NumberedWorkspaceButton { number: 7 }
-                NumberedWorkspaceButton { number: 8 }
-                NumberedWorkspaceButton { number: 9 }
+                // Keep each hit area in place when the plus is replaced by a workspace.
+                Repeater {
+                    model: root.maxWorkspaces
 
-                WorkspaceButton {
-                    visible: root.workspaceCreationAllowed
-                    label: "+"
-                    onClicked: root.createWorkspace(root.primaryOutputName)
+                    delegate: WorkspaceButton {
+                        required property int index
+                        readonly property var workspace: workspaceButtons.entries[index]
+
+                        x: index * root.barHeight
+                        visible: index < workspaceButtons.entries.length
+                        label: workspace === null ? "+" : String(workspace?.number ?? "")
+                        active: workspace?.active ?? false
+                        onClicked: {
+                            if (workspace === null)
+                                root.createWorkspace(root.primaryOutputName);
+                            else if (workspace)
+                                I3.dispatch("workspace --no-auto-back-and-forth " + JSON.stringify(workspace.name));
+                        }
+                    }
                 }
             }
 

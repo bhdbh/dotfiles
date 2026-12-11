@@ -31,6 +31,7 @@ done
 source "$repo/scripts/lib/setup.sh"
 
 link_file "$repo/yazi/yazi.toml" "$config_dir/yazi/yazi.toml"
+link_file "$repo/mpv/mpv.conf" "$config_dir/mpv/mpv.conf"
 link_file "$repo/file-associations/micro-foot.desktop" "$data_dir/applications/micro-foot.desktop"
 link_file "$repo/file-associations/open-text.sh" "$HOME/.local/bin/dotfiles-open-text"
 python3 - "$repo/file-associations/text-editor.desktop.in" \

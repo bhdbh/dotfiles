@@ -28,12 +28,13 @@
 #include <sys/stat.h>
 #include <sys/ioctl.h>
 #include <errno.h>
+#include <time.h>
 
 static int fd = -1;
 static char filename[1024];
 
 void vt_init() {
-	while ((fd = open(CONSOLE_DEVICE, O_RDWR)) == -1 && errno == EINTR);
+	while ((fd = open(CONSOLE_DEVICE, O_RDWR | O_NOCTTY | O_CLOEXEC)) == -1 && errno == EINTR);
 	if (fd < 0)
 		error(EXIT_FAILURE, errno, "%s", CONSOLE_DEVICE);
 }
@@ -73,6 +74,21 @@ CLEANUP int vt_lock_switch(int set) {
 	return ret;
 }
 
+static void vt_open(vt_t *vt) {
+	int tty_fd;
+
+	while ((tty_fd = open(filename, O_RDWR | O_NOCTTY | O_CLOEXEC)) == -1 && errno == EINTR);
+	if (tty_fd < 0)
+		error(EXIT_FAILURE, errno, "%s", filename);
+	vt->ios = fdopen(tty_fd, "r+");
+	if (vt->ios == NULL) {
+		int saved_errno = errno;
+		close(tty_fd);
+		error(EXIT_FAILURE, saved_errno, "%s", filename);
+	}
+	vt->fd = tty_fd;
+}
+
 void vt_acquire(vt_t *vt) {
 	int ret;
 
@@ -85,10 +101,7 @@ void vt_acquire(vt_t *vt) {
 		error(EXIT_FAILURE, errno, "%s: VT_OPENQRY", CONSOLE_DEVICE);
 
 	snprintf(filename, sizeof(filename), "%s%d", TTY_DEVICE_BASE, vt->nr);
-	while ((vt->ios = fopen(filename, "r+")) == NULL && errno == EINTR);
-	if (vt->ios == NULL)
-		error(EXIT_FAILURE, errno, "%s", filename);
-	vt->fd = fileno(vt->ios);
+	vt_open(vt);
 
 	while ((ret = ioctl(fd, VT_ACTIVATE, vt->nr)) == -1 && errno == EINTR);
 	if (ret == -1)
@@ -102,17 +115,20 @@ void vt_acquire(vt_t *vt) {
 }
 
 void vt_reopen(vt_t *vt) {
-	FILE *ios = vt->ios;
-
+	fclose(vt->ios);
+	vt->ios = NULL;
 	vt->fd = -1;
-	while ((vt->ios = freopen(filename, "r+", ios)) == NULL && errno == EINTR);
-	if (vt->ios == NULL)
-		error(EXIT_FAILURE, errno, "%s", filename);
-	vt->fd = fileno(vt->ios);
+	vt_open(vt);
 }
 
 CLEANUP int vt_release(vt_t *vt, int nr) {
 	int ret;
+
+	if (vt->ios != NULL) {
+		fclose(vt->ios);
+		vt->ios = NULL;
+		vt->fd = -1;
+	}
 
 	while ((ret = ioctl(fd, VT_ACTIVATE, nr)) == -1 && errno == EINTR);
 	if (ret == -1) {
@@ -125,21 +141,28 @@ CLEANUP int vt_release(vt_t *vt, int nr) {
 		return -1;
 	}
 
-	if (vt->ios != NULL) {
-		fclose(vt->ios);
-		vt->ios = NULL;
-		vt->fd = -1;
-	}
-
-	if (vt->nr > 0) {
-		while ((ret = ioctl(fd, VT_DISALLOCATE, vt->nr)) == -1 && errno == EINTR);
-		if (ret == -1) {
-			error(0, errno, "%s: VT_DISALLOCATE", CONSOLE_DEVICE);
-			return -1;
-		}
-		vt->nr = -1;
-	}
 	return 0;
+}
+
+CLEANUP void vt_deallocate(vt_t *vt) {
+	const struct timespec delay = {0, 20000000};
+	int ret;
+
+	if (vt->nr <= 0)
+		return;
+
+	/* The kernel can still hold a reference after the last TTY fd closes. */
+	for (int attempt = 0; ; attempt++) {
+		while ((ret = ioctl(fd, VT_DISALLOCATE, vt->nr)) == -1 && errno == EINTR);
+		if (ret == 0)
+			break;
+		if (errno != EBUSY || attempt == 10) {
+			error(0, errno, "%s: VT_DISALLOCATE", CONSOLE_DEVICE);
+			return;
+		}
+		nanosleep(&delay, NULL);
+	}
+	vt->nr = -1;
 }
 
 void vt_secure(vt_t *vt) {
@@ -150,6 +173,7 @@ void vt_secure(vt_t *vt) {
 
 CLEANUP void vt_reset(vt_t *vt) {
 	fprintf(vt->ios, "\033[H\033[J"); /* clear the screen */
+	fflush(vt->ios);
 	tcsetattr(vt->fd, TCSANOW, &vt->term_orig);
 }
 

@@ -1,0 +1,29 @@
+--- a/spa/plugins/bluez5/midi-enum.c
++++ b/spa/plugins/bluez5/midi-enum.c
+@@ -748,6 +748,8 @@
+ 
+ 	dbus_monitor_clear(&this->monitor);
+ 	g_clear_object(&this->manager);
++	if (this->conn != NULL)
++		g_dbus_connection_close_sync(this->conn, NULL, NULL);
+ 	g_clear_object(&this->conn);
+ 
+ 	spa_zero(*this);
+@@ -801,7 +803,16 @@
+ 				SPA_VERSION_DEVICE,
+ 				&impl_device, this);
+ 
+-	this->conn = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, &error);
++	/* BlueZ keys registrations by the sender and path. Closing this
++	 * private connection also releases a pending registration. */
++	gchar *address = g_dbus_address_get_for_bus_sync(G_BUS_TYPE_SYSTEM, NULL, &error);
++	if (address != NULL) {
++		this->conn = g_dbus_connection_new_for_address_sync(address,
++				G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++				G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
++				NULL, NULL, &error);
++		g_free(address);
++	}
+ 	if (!this->conn) {
+ 		spa_log_error(this->log, "Creating GDBus connection failed: %s",
+ 				error->message);

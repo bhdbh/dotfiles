@@ -1,8 +1,7 @@
-@define-color zinc900 #18181b;
+/* Zinc wallpaper colors with zinc-50 for text. */
+@define-color zinc950 #09090b;
 @define-color zinc800 #27272a;
-@define-color zinc700 #3f3f46;
-@define-color zinc600 #52525b;
-@define-color zinc400 #a1a1aa;
+@define-color zinc500 #71717a;
 @define-color zinc50 #fafafa;
 
 /* Flat style: no widget, text or icon shadows, including hover and backdrop. */
@@ -14,15 +13,15 @@
 
 /* Backdrop */
 window.background.fullscreen {
-    background-color: rgba(9, 9, 11, 0.75);
+    background-color: alpha(@zinc950, 0.75);
 }
 
 /* Main container */
 .main {
-    background: @zinc900;
+    background: @zinc950;
     font-family: "scientifica";
     font-size: 22px;
-    border: 3px solid @zinc600;
+    border: 3px solid @zinc500;
     border-radius: 0;
     padding: 0;
     margin: 0;
@@ -33,6 +32,7 @@ window.background.fullscreen {
 .main > text {
     background: @zinc800;
     color: @zinc50;
+    caret-color: @zinc50;
 
     font-weight: 500;
 
@@ -50,7 +50,7 @@ window.background.fullscreen {
 }
 
 .main.has-results > text {
-    border-bottom: 3px solid @zinc600;
+    border-bottom: 3px solid @zinc500;
 }
 
 .main > text.calculated {
@@ -59,7 +59,7 @@ window.background.fullscreen {
 
 /* Search text selection */
 .main > text selection {
-    background-color: @zinc700;
+    background-color: @zinc500;
     color: @zinc50;
 }
 
@@ -67,7 +67,8 @@ window.background.fullscreen {
 .matches,
 .plugin,
 .info {
-    background: @zinc900;
+    background: @zinc950;
+    color: @zinc50;
     padding: 0;
     margin: 0;
     border-spacing: 0;
@@ -85,6 +86,7 @@ window.background.fullscreen {
 
 row.match {
     min-height: 33px;
+    color: inherit;
 }
 
 /* Apply padding once, on the row's direct content box. */
@@ -109,23 +111,16 @@ row.match > box {
     min-height: 21px;
     font-weight: 500;
     font-style: normal;
-    color: @zinc400;
     padding: 0;
     margin: 0;
 }
 
 .title {
     font-weight: 700;
-    color: @zinc50;
 }
 
 .description {
-    color: @zinc400;
     font-style: italic;
-}
-
-.prefix {
-    color: @zinc400;
 }
 
 .text-fields > .title-row {
@@ -133,11 +128,11 @@ row.match > box {
 }
 
 /* Hover */
-.match:hover {
-    background: @zinc700;
+row.match:hover {
+    background: @zinc800;
 }
 
-.prefix-help .match:hover {
+.prefix-help row.match:hover {
     background: transparent;
 }
 

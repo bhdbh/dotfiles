@@ -97,11 +97,6 @@ void cleanup() {
 		return;
 	console_stop();
 	free_user(&user);
-	if (!locked)
-		session_set_locked(0);
-	close(0);
-	close(1);
-	close(2);
 	if (oldprintk > 1)
 		write_int_to_file(PRINTK_PATH, oldprintk);
 	if (locked)
@@ -110,8 +105,14 @@ void cleanup() {
 		write_int_to_file(SYSRQ_PATH, oldsysrq);
 	if (vt.fd >= 0)
 		vt_reset(&vt);
+	close(0);
+	close(1);
+	close(2);
 	vt_lock_switch(0);
-	vt_release(&vt, oldvt);
+	if (vt_release(&vt, oldvt) == 0) {
+		session_set_locked(0);
+		vt_deallocate(&vt);
+	}
 	vt_destroy();
 }
 

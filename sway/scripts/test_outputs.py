@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch, Mock
 import unittest
 
-from outputs import PREFERRED, next_display_mode, plan, plan_workspaces, notify_ready, main
+from outputs import PREFERRED, next_display_mode, plan, plan_split_alignment, plan_workspaces, notify_ready, main
 
 
 def screen(name, x, width, identity=("Other", "Monitor", "123"), active=True, height=768, y=0):
@@ -20,7 +20,7 @@ def screen(name, x, width, identity=("Other", "Monitor", "123"), active=True, he
 class OutputPolicyTests(unittest.TestCase):
     def setUp(self):
         self.panel = screen("eDP-1", 0, 1366, y=312)
-        self.acer = screen("HDMI-A-1", 1366, 1920, (*PREFERRED, "EXAMPLE000001"), height=1080)
+        self.acer = screen("HDMI-A-1", 1366, 1920, PREFERRED, height=1080)
         self.other = screen("HDMI-A-1", 1366, 2560)
 
     def test_known_monitor_is_preferred(self):
@@ -37,9 +37,9 @@ class OutputPolicyTests(unittest.TestCase):
         self.assertEqual(primary, "eDP-1")
         self.assertIn('output "eDP-1" pos 0 0', commands)
 
-    def test_preferred_model_is_selected_regardless_of_serial(self):
+    def test_same_model_different_serial_is_secondary(self):
         self.acer["serial"] = "ANOTHER-UNIT"
-        self.assertEqual(plan([self.panel, self.acer], False)[1], "HDMI-A-1")
+        self.assertEqual(plan([self.panel, self.acer], False)[1], "eDP-1")
 
     def test_laptop_only_never_disables_only_display(self):
         commands, primary = plan([self.panel], True)
@@ -160,9 +160,37 @@ class OutputPolicyTests(unittest.TestCase):
                          ([], "HDMI-A-1"))
 
 
+class SplitAlignmentTests(unittest.TestCase):
+    def split(self, output_width, widths, origin=0):
+        x = origin + 3
+        windows = []
+        for window_id, width in enumerate(widths, start=1):
+            windows.append(dict(id=window_id, rect=dict(x=x, width=width),
+                                fullscreen_mode=0, nodes=[]))
+            x += width + 3
+        output = dict(active=True, scale=1, transform="normal", rect=dict(x=origin, width=output_width),
+                      nodes=[dict(layout="splith", nodes=windows)])
+        return plan_split_alignment(dict(nodes=[output]))
+
+    def test_first_window_gains_one_pixel_on_each_display(self):
+        expected = ['[con_id=1 tiling] resize grow right 1 px']
+        self.assertEqual(self.split(1920, [956, 955], origin=1366), expected)
+        self.assertEqual(self.split(1366, [679, 678]), expected)
+
+    def test_each_gap_can_be_aligned_independently(self):
+        self.assertEqual(self.split(1920, [637, 636, 635]), [
+            '[con_id=1 tiling] resize shrink right 1 px',
+            '[con_id=2 tiling] resize shrink right 1 px',
+        ])
+
+    def test_already_aligned_and_manually_unequal_splits_need_no_change(self):
+        self.assertEqual(self.split(1920, [957, 954]), [])
+        self.assertEqual(self.split(1920, [901, 1010]), [])
+
+
 class WorkspacePolicyTests(unittest.TestCase):
     def setUp(self):
-        self.outputs = [screen("eDP-1", 0, 1366), screen("HDMI-A-1", 1366, 1920)]
+        self.outputs = [screen("eDP-1", 0, 1366), screen("HDMI-A-1", 1366, 1920, PREFERRED)]
         self.workspaces = [
             dict(name="1", num=1, output="HDMI-A-1", visible=True, focused=True),
             dict(name="2", num=2, output="eDP-1", visible=True, focused=False),
@@ -270,7 +298,7 @@ class WorkspacePolicyTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'subscription closed'):
                     main()
             self.assertEqual(steps, ['primary', 'ready'])
-            self.assertIn('["output", "tick"]', popen.call_args.args[0])
+            self.assertIn('["output", "tick", "window"]', popen.call_args.args[0])
             process.terminate.assert_called_once_with()
 
     def test_failed_subscription_never_publishes_readiness(self):

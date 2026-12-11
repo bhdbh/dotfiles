@@ -100,6 +100,7 @@ CLEANUP int vt_lock_switch(int);
 void vt_acquire(vt_t*);
 void vt_reopen(vt_t*);
 CLEANUP int vt_release(vt_t*, int);
+CLEANUP void vt_deallocate(vt_t*);
 void vt_secure(vt_t*);
 CLEANUP void vt_reset(vt_t*);
 

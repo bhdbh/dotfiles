@@ -26,8 +26,8 @@ for path in repo.rglob('*.py'):
     ast.parse(path.read_text(), filename=str(path))
 for path in repo.rglob('*.toml'):
     tomllib.loads(path.read_text())
-for relative in ['fontconfig/conf.d/60-redhat.conf', 'yazi/zinc.tmTheme']:
-    ET.fromstring((repo / relative).read_text())
+for path in [*(repo / 'fontconfig/conf.d').glob('*.conf'), repo / 'yazi/zinc.tmTheme']:
+    ET.fromstring(path.read_text())
 for path in repo.rglob('*.desktop'):
     subprocess.run(['desktop-file-validate', str(path)], check=True)
 print('PASS: syntax and static configuration formats')

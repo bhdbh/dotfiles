@@ -27,7 +27,7 @@ touch "$setup_log"
 chmod 0644 "$setup_log"
 exec > >(tee -a "$setup_log") 2>&1
 
-dnf install -y --setopt=install_weak_deps=False swayidle gcc make pam-devel systemd-devel
+dnf install -y --setopt=install_weak_deps=False swayidle quickshell gcc make pam-devel systemd-devel
 build_directory=$(mktemp -d /var/tmp/sway-tty-lock-build.XXXXXX)
 sudoers_file=$(mktemp)
 trap 'rm -rf -- "$build_directory"; rm -f -- "$sudoers_file"' EXIT
@@ -39,6 +39,7 @@ make -C "$build_directory" HAVE_SYSTEMD=1 HAVE_ELOGIND=0 \
     LDFLAGS='-Wl,-z,relro,-z,now -pie'
 install -m 0755 "$build_directory/physlock" /usr/local/bin/physlock-sway
 install -Dm0644 "$repo/sway/vendor/physlock/LICENSE" /usr/local/share/licenses/physlock-sway/LICENSE
+install -m 0644 "$repo/sway/vendor/physlock/UPSTREAM.md" /usr/local/share/licenses/physlock-sway/UPSTREAM.md
 install -m 0755 "$repo/sway/scripts/tty-lock-root.sh" /usr/local/libexec/sway-tty-lock
 install -m 0644 "$repo/sway/system/sway-tty-lock.pam" /etc/pam.d/sway-tty-lock
 install -m 0644 "$repo/sway/system/sway-tty-lock.service" /etc/systemd/system/sway-tty-lock.service
@@ -50,5 +51,5 @@ install -m 0440 "$sudoers_file" /etc/sudoers.d/sway-tty-lock
 restorecon -F /usr/local/bin/physlock-sway /usr/local/libexec/sway-tty-lock \
     /etc/pam.d/sway-tty-lock /etc/systemd/system/sway-tty-lock.service /etc/sudoers.d/sway-tty-lock
 if $activate; then systemctl daemon-reload; fi
-printf 'Installed swayidle and the TTY locker. No session was locked during installation.\n'
+printf 'Installed the idle dependencies and the TTY locker. No session was locked during installation.\n'
 printf 'Install the user-session links as the desktop user with scripts/setup-session.sh.\n'

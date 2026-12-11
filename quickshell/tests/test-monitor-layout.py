@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the real bar and workspace buttons in a private two-output Sway."""
+from contextlib import contextmanager
 import importlib.util
 import json
 import os
@@ -18,18 +19,36 @@ outputs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(outputs)
 
 PROBE = """
+    property var workspaceTransitions: []
+
+    function recordWorkspaces() {
+        const next = JSON.stringify({
+            buttons: root.primaryWorkspaces.map(w => [w.number, w.active]),
+            creationAllowed: root.workspaceCreationAllowed
+        });
+        if (root.workspaceTransitions[root.workspaceTransitions.length - 1] !== next)
+            root.workspaceTransitions.push(next);
+    }
+
+    onPrimaryWorkspacesChanged: Qt.callLater(root.recordWorkspaces)
+    onWorkspaceCreationAllowedChanged: Qt.callLater(root.recordWorkspaces)
+
     IpcHandler {
         target: "test"
+        function resetWorkspaceTransitions(): void {
+            root.workspaceTransitions = [];
+            root.recordWorkspaces();
+        }
+        function readWorkspaceTransitions(): string {
+            root.recordWorkspaces();
+            return JSON.stringify(root.workspaceTransitions.map(state => JSON.parse(state)));
+        }
         function snapshot(): string {
             return JSON.stringify({
                 primary: root.primaryOutputName,
                 workspaces: root.primaryWorkspaces.map(w => ({
                     name: w.name, number: w.number, output: w.output, active: w.active
                 })),
-                rawWorkspaces: I3.workspaces.values.map(w => ({
-                    name: w.name, output: w.monitor?.name, ipcOutput: w.lastIpcObject.output
-                })),
-                occupancyReady: workspaceOccupancy.ready,
                 creationAllowed: root.workspaceCreationAllowed,
                 recordingDestination: recordingState.destination,
                 bars: testBars.instances.map(b => {
@@ -73,8 +92,11 @@ PROBE = """
                                          captureDivider.height, captureDivider.y],
                         captureGaps: [captureDivider.x - capture.x - capture.width,
                                       cpu.x - captureDivider.x - captureDivider.width],
+                        hoveredWorkspace: Array.from(buttons.children)
+                            .find(c => c.visible && Array.from(c.children).some(child => child.containsMouse))?.label,
                         buttons: Array.from(buttons.children)
-                            .filter(c => c.visible).map(c => ({label: c.label, active: c.active}))
+                            .filter(c => c.visible && c.label !== undefined)
+                            .map(c => ({label: c.label, active: c.active}))
                     };
                 })
             });
@@ -99,8 +121,9 @@ PROBE = """
 """
 
 
-def drag_pointer(socket_path, start, end, extent, *, waypoint_x=None):
-    """Send a drag through the private compositor's Wayland virtual pointer."""
+@contextmanager
+def virtual_pointer(socket_path):
+    """Keep a Wayland virtual pointer available across a workspace transition."""
     interface = b"zwlr_virtual_pointer_manager_v1\0"
     header = struct.Struct("=II")
     with socket.socket(socket.AF_UNIX) as client:
@@ -133,26 +156,34 @@ def drag_pointer(socket_path, start, end, extent, *, waypoint_x=None):
             send(2, 0, managers[0], len(interface), suffix=binding)  # wl_registry.bind
             send(4, 0, 0, 5)  # create_virtual_pointer on the default seat
 
-            timestamp = int(time.monotonic() * 1000) & 0xffffffff
-            left_button = 0x110
-            send(5, 1, timestamp, *start, *extent)  # motion_absolute
-            send(5, 4)  # frame
-            send(5, 2, timestamp, left_button, 1)  # press
-            send(5, 4)
-            callback_id = 6
-            if waypoint_x is not None:
-                send(5, 1, timestamp, waypoint_x, end[1], *extent)
+            def gesture(start, extent, *, end=None, waypoint_x=None, before_press=None):
+                timestamp = int(time.monotonic() * 1000) & 0xffffffff
+                left_button = 0x110
+                callback_id = 6
+                send(5, 1, timestamp, *start, *extent)  # motion_absolute
+                send(5, 4)  # frame
+                if before_press is not None:
+                    sync(callback_id)
+                    callback_id += 1
+                    before_press()
+                send(5, 2, timestamp, left_button, 1)  # press
+                send(5, 4)
+                if waypoint_x is not None:
+                    send(5, 1, timestamp, waypoint_x, end[1], *extent)
+                    send(5, 4)
+                    sync(callback_id)
+                    callback_id += 1
+                    # Let Wayland report the overlap before crossing the workspace boundary.
+                    time.sleep(0.25)
+                if end is not None:
+                    send(5, 1, timestamp, *end, *extent)  # exceed the titlebar drag threshold
+                    send(5, 1, timestamp, end[0] + 10, end[1], *extent)
+                    send(5, 4)
+                send(5, 2, timestamp, left_button, 0)  # release
                 send(5, 4)
                 sync(callback_id)
-                callback_id += 1
-                # Let Wayland report the overlap before crossing the workspace boundary.
-                time.sleep(0.25)
-            send(5, 1, timestamp, *end, *extent)  # exceed the titlebar drag threshold
-            send(5, 1, timestamp, end[0] + 10, end[1], *extent)
-            send(5, 4)
-            send(5, 2, timestamp, left_button, 0)  # release
-            send(5, 4)
-            sync(callback_id)
+
+            yield gesture
 
 
 def run():
@@ -164,7 +195,7 @@ def run():
     text = (REPO / "quickshell/shell.qml").read_text()
     text = text.replace("    Variants {", "    Variants {\n        id: testBars", 1)
     (config / "shell.qml").write_text(text.rsplit("}", 1)[0] + PROBE + "}\n")
-    shutil.copyfile(REPO / "quickshell/WorkspaceOccupancy.qml", config / "WorkspaceOccupancy.qml")
+    shutil.copyfile(REPO / "quickshell/WorkspaceState.qml", config / "WorkspaceState.qml")
     (config / "MediaUsage.qml").write_text("""import QtQuick
 QtObject {
     property bool cameraInUse: false
@@ -242,7 +273,8 @@ workspace isolated:HEADLESS-1 output HEADLESS-1
         result = subprocess.run(["quickshell", "ipc", "--path", str(config), "call",
                                  "test", function, *args], env=env,
                                 capture_output=True, text=True, check=True, timeout=3)
-        return json.loads(result.stdout) if function == "snapshot" else None
+        return json.loads(result.stdout) if function in (
+            "snapshot", "readWorkspaceTransitions") else None
 
     def reconcile(primary):
         previous = primary_file.read_text().strip()
@@ -305,14 +337,36 @@ workspace isolated:HEADLESS-1 output HEADLESS-1
 
     def workspace_state(numbers, active, creation_allowed):
         state = settled("HEADLESS-2")
-        labels = [str(n) for n in numbers] + (["+"] if creation_allowed else [])
-        if (state and state["occupancyReady"]
+        buttons = [{"label": str(n), "active": str(n) == active} for n in numbers]
+        if creation_allowed:
+            buttons.append({"label": "+", "active": False})
+        if (state
                 and [w["number"] for w in state["workspaces"]] == numbers
                 and [w["name"] for w in state["workspaces"] if w["active"]] == [active]
                 and state["creationAllowed"] == creation_allowed
-                and [b["label"] for b in state["bars"][0]["buttons"]] == labels):
+                and state["bars"][0]["buttons"] == buttons):
             return state
         return None
+
+    def click_plus(numbers, active, hovered):
+        def wait_for_plus_hover():
+            wait_for(lambda: ipc("snapshot")["bars"][0].get("hoveredWorkspace") == "+", "pointer over +")
+
+        right = ipc("snapshot")["bars"][0]["buttonsRight"]
+        with virtual_pointer(runtime / env["WAYLAND_DISPLAY"]) as gesture:
+            gesture((1366 + 3 + right - 15, 3 + 15), (1366 + 1920, 1080),
+                    before_press=wait_for_plus_hover)
+            state = wait_for(lambda: workspace_state(numbers, active, False), "clicked + creates workspace")
+            assert state["bars"][0].get("hoveredWorkspace") == hovered, state["bars"][0]
+
+    def check_workspace_transition(before, after):
+        def buttons(state):
+            numbers, active, creation_allowed = state
+            return {"buttons": [[n, n == active] for n in numbers],
+                    "creationAllowed": creation_allowed}
+
+        actual = ipc("readWorkspaceTransitions")
+        assert actual == [buttons(before), buttons(after)], actual
 
     def drag_window(source, destination, *, floating=False):
         workspaces = {w["name"]: w for w in sway("get_workspaces")}
@@ -330,8 +384,9 @@ workspace isolated:HEADLESS-1 output HEADLESS-1
             # Keep the floating window visible on both outputs throughout the crossing.
             waypoint_x = boundary - direction * 100
             end_x = boundary + direction * 30
-        drag_pointer(runtime / env["WAYLAND_DISPLAY"],
-                     (start_x, start_y), (end_x, end_y), (1366 + 1920, 1080), waypoint_x=waypoint_x)
+        with virtual_pointer(runtime / env["WAYLAND_DISPLAY"]) as gesture:
+            gesture((start_x, start_y), (1366 + 1920, 1080),
+                    end=(end_x, end_y), waypoint_x=waypoint_x)
         wait_for(lambda: any(w["name"] == destination
                              and (w["floating_nodes"] if floating
                                   else "monitor-test" in (w.get("representation") or ""))
@@ -387,20 +442,34 @@ workspace isolated:HEADLESS-1 output HEADLESS-1
             assert bar["audioOutput"] == [audio_switcher, audio_switcher, "2" if audio_switcher else ""], bar
         print("PASS network states and colors, optional battery field, and optional audio switcher", flush=True)
 
+        ipc("resetWorkspaceTransitions")
+        click_plus([1, 2], "2", "2")
+        check_workspace_transition(([1], 1, True), ([1, 2], 2, False))
+        sway("command", 'workspace --no-auto-back-and-forth number 1')
+        wait_for(lambda: workspace_state([1], "1", True), "return from empty workspace")
+
         # Keyboard jumps leave gaps: + must fill the first available number,
         # even with workspace 9 present, and keep the buttons in numeric order.
+        ipc("resetWorkspaceTransitions")
         sway("command", 'workspace --no-auto-back-and-forth number 9')
         wait_for(lambda: workspace_state([1, 9], "9", False), "empty keyboard workspace hides +")
+        check_workspace_transition(([1], 1, True), ([1, 9], 9, False))
         open_window("9")
         state = wait_for(lambda: workspace_state([1, 9], "9", True), "workspace 9 with a window shows +")
         check_layout(state)
-        ipc("click", "+")
-        wait_for(lambda: workspace_state([1, 2, 9], "2", False), "+ fills 2 between 1 and 9")
+        ipc("resetWorkspaceTransitions")
+        click_plus([1, 2, 9], "2", "9")
+        check_workspace_transition(([1, 9], 9, True), ([1, 2, 9], 2, False))
+        print("PASS pointer hover survives + creation with consecutive or sparse numbers", flush=True)
 
         sway("command", 'workspace --no-auto-back-and-forth number 9')
         open_window("4")
         sway("command", 'workspace --no-auto-back-and-forth number 9')
         wait_for(lambda: workspace_state([1, 4, 9], "9", True), "sparse workspaces allow creation")
+        ipc("resetWorkspaceTransitions")
+        ipc("click", "4")
+        wait_for(lambda: workspace_state([1, 4, 9], "4", True), "populated workspace keeps +")
+        check_workspace_transition(([1, 4, 9], 9, True), ([1, 4, 9], 4, True))
         ipc("click", "+")
         wait_for(lambda: workspace_state([1, 2, 4, 9], "2", False), "+ fills 2 between 1, 4 and 9")
         open_window("2")

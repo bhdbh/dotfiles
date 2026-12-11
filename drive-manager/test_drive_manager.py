@@ -172,6 +172,19 @@ class DriveTests(unittest.TestCase):
         manager.refresh()
         self.assertEqual(proxy.Mount.call_count, manager.MAX_ATTEMPTS + 1)
 
+    def test_already_mounted_race_does_not_reissue_mount(self):
+        manager, proxy = self.manager()
+        self.objects["/sda1"][dm.FILESYSTEM]["MountPoints"] = []
+        manager.refresh()
+        error = Mock(get_dbus_name=lambda: dm.SERVICE + ".Error.AlreadyMounted")
+        with self.assertNoLogs(level="ERROR"):
+            proxy.Mount.call_args.kwargs["error_handler"](error)
+            self.clock.return_value += 60
+            manager.refresh()
+        proxy.Mount.assert_called_once()
+        self.assertFalse(manager.failures)
+        self.assertEqual(len(manager.history.mounted), 1)
+
     def test_sync_mount_exception_retries_without_aborting_reconciliation(self):
         manager, proxy = self.manager()
         self.objects["/sda1"][dm.FILESYSTEM]["MountPoints"] = []

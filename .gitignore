@@ -1,7 +1,5 @@
 .build/
 .publish/
-*.md
-docs/
 **/.git/
 **/target/
 **/build/

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build the portal in cache; no files are installed into the desktop profile.
 set -euo pipefail
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 config_dir=${XDG_CONFIG_HOME:-$HOME/.config}
 data_dir=${XDG_DATA_HOME:-$HOME/.local/share}
 build_dir=${XDG_CACHE_HOME:-$HOME/.cache}/termfilechooser-build
@@ -28,6 +29,7 @@ printf '%s  %s\n' \
 source_dir=$build_dir/source-$commit
 mkdir -p "$source_dir"
 tar -xzf "$build_dir/termfilechooser.tar.gz" --strip-components=1 -C "$source_dir"
+patch --batch --forward -d "$source_dir" -p1 < "$repo/xdg-desktop-portal-termfilechooser/cancel-selection.patch"
 tar -xzf "$build_dir/inih-r62.tar.gz" -C "$build_dir"
 python3 -m venv "$build_dir/venv"
 "$build_dir/venv/bin/python" -m pip install --disable-pip-version-check \

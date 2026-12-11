@@ -17,7 +17,7 @@
 
 static vt_t *console;
 static pthread_t worker;
-static int worker_started, ready;
+static int worker_started, ready, previous_timeout = -1;
 static atomic_int stopping;
 static volatile sig_atomic_t wake_requested;
 static volatile sig_atomic_t console_fd = -1;
@@ -70,6 +70,15 @@ static void *watch_power(void *unused) {
 
 void console_start(vt_t *vt) {
 	char vesa[] = {TIOCL_SETVESABLANK, 3};
+	FILE *settings = fopen("/sys/module/kernel/parameters/consoleblank", "r");
+	int seconds;
+
+	if (settings != NULL) {
+		if (fscanf(settings, "%d", &seconds) == 1 && seconds >= 0 &&
+		    seconds <= 3600 && seconds % 60 == 0)
+			previous_timeout = seconds / 60;
+		fclose(settings);
+	}
 	console = vt;
 	console_fd = vt->fd;
 	fputs("\033[0m\033[2J\033[H", console->ios);
@@ -135,4 +144,6 @@ void console_stop(void) {
 		pthread_join(worker, NULL);
 	}
 	console_fd = -1;
+	if (console != NULL && previous_timeout >= 0)
+		configure_timeout(previous_timeout);
 }

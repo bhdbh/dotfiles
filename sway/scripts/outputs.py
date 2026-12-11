@@ -3,14 +3,16 @@
 import argparse
 import fcntl
 import json
+import math
 import os
 import socket
 from pathlib import Path
 import subprocess
 import sys
 
-PREFERRED = ("Acer Technologies", "QG241Y")
+PREFERRED = ("Acer Technologies", "QG241Y", "TLAAA003855A")
 DISPLAY_MODES = ("extended", "external", "internal")
+WALLPAPER_GRID = 3
 
 
 def quote(value):
@@ -40,7 +42,7 @@ def plan(outputs, closed, previous=None, display_mode="auto"):
         panel_on = False
     elif display_mode == "internal" and panel_on:
         external = []
-    preferred = next((o for o in external if (o.get("make"), o.get("model")) == PREFERRED), None)
+    preferred = next((o for o in external if tuple(o.get(k) for k in ("make", "model", "serial")) == PREFERRED), None)
     primary = preferred or (internal if panel_on else None) or next(iter(external), None)
     if primary is None:
         return [], None
@@ -151,6 +153,65 @@ def plan_workspaces(outputs, workspaces, primary, previous_primary=None):
     return commands
 
 
+def split_alignment_commands(windows, grid_origin):
+    boxes = [window["rect"] for window in windows]
+    edges = [box["x"] + box["width"] for box in boxes[:-1]]
+    if any(box["x"] - edge != WALLPAPER_GRID for edge, box in zip(edges, boxes[1:])):
+        return []
+
+    # Start from an even division each time so adding or removing windows cannot accumulate rounding.
+    width = sum(box["width"] for box in boxes) / len(windows)
+    shifts = []
+    for i, edge in enumerate(edges):
+        ideal = boxes[0]["x"] + (i + 1) * width + i * WALLPAPER_GRID
+        # When two grid lines are equally close, widen the window on the left.
+        steps = math.floor((ideal - grid_origin) / WALLPAPER_GRID + 0.5)
+        shifts.append(grid_origin + steps * WALLPAPER_GRID - edge)
+
+    # Sway rounds each window's width separately and gives the remainder to the last window.
+    if any(abs(shift) > WALLPAPER_GRID + len(windows) // 2 for shift in shifts):
+        return []
+
+    commands = []
+    for window, shift in zip(windows, shifts):
+        if shift:
+            # A directional resize transfers pixels only between these two neighbors.
+            action = "grow" if shift > 0 else "shrink"
+            commands.append(f'[con_id={window["id"]} tiling] resize {action} right {abs(shift)} px')
+    return commands
+
+
+def plan_split_alignment(tree):
+    """Snap the gaps in nearly even horizontal splits to the wallpaper."""
+    commands = []
+    for output in tree["nodes"]:
+        if not output.get("active") or output["scale"] != 1 or output["transform"] != "normal":
+            continue
+        rect = output["rect"]
+        if rect["width"] % 2:
+            continue
+        # The 1920 px wallpaper is centered, with a grid line at its center.
+        grid_origin = rect["x"] + rect["width"] // 2
+        for workspace in output["nodes"]:
+            windows = workspace["nodes"]
+            if workspace["layout"] != "splith" or len(windows) < 2:
+                continue
+            if any(window["nodes"] or window["fullscreen_mode"] for window in windows):
+                continue
+            commands.extend(split_alignment_commands(windows, grid_origin))
+    return commands
+
+
+def align_splits(runtime):
+    with (runtime / "apply.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        commands = plan_split_alignment(sway("get_tree"))
+        if commands:
+            responses = sway("command", "; ".join(commands))
+            if not all(r.get("success") for r in responses):
+                print(f"sway-outputs: Sway rejected split alignment: {responses}", file=sys.stderr, flush=True)
+
+
 def lid_closed():
     for path in Path("/proc/acpi/button/lid").glob("*/state"):
         if "closed" in path.read_text():
@@ -210,6 +271,7 @@ def reconcile(runtime, dry_run=False):
                 raise RuntimeError(f"Sway rejected workspace configuration: {responses}")
         if primary != previous:
             state.write_text((primary or "") + "\n")
+    align_splits(runtime)
 
 
 def notify_ready():
@@ -247,7 +309,7 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        with subprocess.Popen(["swaymsg", "-m", "-r", "-t", "subscribe", '["output", "tick"]'], stdout=subprocess.PIPE, text=True) as events:
+        with subprocess.Popen(["swaymsg", "-m", "-r", "-t", "subscribe", '["output", "tick", "window"]'], stdout=subprocess.PIPE, text=True) as events:
             try:
                 # swaymsg suppresses successful subscribe ACKs. The native first
                 # tick is emitted after ACK and printed by swaymsg, so it proves
@@ -266,6 +328,11 @@ def main():
                     print(f"sway-outputs: {exc}", file=sys.stderr, flush=True)
                 for line in events.stdout:
                     try:
+                        event = json.loads(line)
+                        if "container" in event:
+                            if event["change"] in ("new", "close", "move", "floating", "fullscreen_mode"):
+                                align_splits(runtime)
+                            continue
                         reconcile(runtime)
                         if not ready and (runtime / "primary-output").read_text().strip():
                             notify_ready()

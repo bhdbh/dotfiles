@@ -1,6 +1,7 @@
 [general]
 preload-engines=['xkb:us:intl:eng', 'xkb:br::por']
 engines-order=['xkb:us:intl:eng', 'xkb:br::por']
+switcher-delay-time=-1
 use-system-keyboard-layout=false
 use-global-engine=true
 use-xmodmap=false

@@ -235,8 +235,13 @@ class Manager:
         if self.inflight.get(path) != (identity, token):
             return
         del self.inflight[path]
-        attempts = self.failures[path][1]
         error_name = str(getattr(error, "get_dbus_name", lambda: "")())
+        if error_name == SERVICE + ".Error.AlreadyMounted":
+            self.history.remember(identity)
+            self.failures.pop(path, None)
+            self.schedule()
+            return
+        attempts = self.failures[path][1]
         if error_name in self.PERMANENT_ERRORS:
             attempts = self.MAX_ATTEMPTS
         self.failures[path] = (identity, attempts, time.monotonic() + min(60, 5 * 2 ** (attempts - 1)))

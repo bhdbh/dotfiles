@@ -43,6 +43,7 @@ case $theme in
         # ctgen 2.2.5 can return success after a manifest error; packaging happens last.
         test -f "$build_dir/themes/$theme/index.theme"
         cp "$source_dir/LICENSE" "$build_dir/themes/$theme/LICENSE"
+        cp "$repo/cursors/README.md" "$build_dir/themes/$theme/README.md"
         ;;
     *) printf 'Tema não suportado: %s\n' "$theme" >&2; exit 2 ;;
 esac

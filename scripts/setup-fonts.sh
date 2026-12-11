@@ -50,4 +50,4 @@ if $activate && [[ -n ${SWAYSOCK-} ]]; then
     swaymsg reload
 fi
 
-printf 'Fontes configuradas: Red Hat Text, Red Hat Mono, Nerd Symbols e fallbacks Noto/DejaVu.\n'
+printf 'Fontes da interface, fontes web e fallbacks configurados.\n'

@@ -37,7 +37,7 @@ if ! $lifecycle_only; then
     install_cursor_settings
 fi
 link_file "$repo/sway/config.d/90-session.conf" "$config_dir/sway/config.d/90-session.conf"
-for source in "$repo"/sway/scripts/*.sh "$repo/sway/scripts/idle.py" \
+for source in "$repo"/sway/scripts/*.sh "$repo/sway/scripts/idle.py" "$repo/sway/scripts/idle.qml" \
     "$repo/sway/scripts/outputs.py" "$repo/sway/scripts/polkit-agent.py"; do
     link_file "$source" "$config_dir/sway/scripts/$(basename -- "$source")"
 done
